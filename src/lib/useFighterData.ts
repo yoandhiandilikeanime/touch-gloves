@@ -13,6 +13,8 @@ export function useFighterData() {
   const request = useRef(0);
   const writing = useRef(false);
   const viewerId = user?.id ?? null;
+  const nameMetadata: unknown = user?.user_metadata.full_name;
+  const signupName = typeof nameMetadata === "string" ? Array.from(nameMetadata.trim()).slice(0, 90).join("") : "";
 
   useEffect(() => {
     if (!supabase) {
@@ -30,7 +32,20 @@ export function useFighterData() {
     if (!supabase) return;
     const version = ++request.current;
     try {
-      const result = await readFighterData(viewerId);
+      let result = await readFighterData(viewerId);
+      if (request.current !== version) return;
+
+      // Wait for an authenticated session so this also works after email confirmation.
+      const profile = result.fighters.find(({ id }) => id === viewerId);
+      if (viewerId && signupName && profile?.identity.name === "") {
+        const { error } = await supabase.from("profiles")
+          .update({ name: signupName })
+          .eq("id", viewerId)
+          .eq("name", "");
+        if (request.current !== version) return;
+        if (error) setActionError("Your account is signed in. You can set your display name in Edit Profile.");
+        else result = await readFighterData(viewerId);
+      }
       if (request.current === version) {
         setSnapshot(result);
         setLoadError("");
@@ -40,7 +55,7 @@ export function useFighterData() {
         setLoadError(error instanceof Error ? error.message : "Could not load Touch Gloves.");
       }
     }
-  }, [viewerId]);
+  }, [viewerId, signupName]);
 
   useEffect(() => {
     if (!supabase || !authReady) return;
@@ -66,5 +81,24 @@ export function useFighterData() {
     }
   }
 
-  return { user, authReady, snapshot, loadError, actionError, setActionError, busy, mutate, refresh };
+  async function signOut() {
+    if (!supabase || writing.current) return false;
+    writing.current = true;
+    setBusy(true);
+    setActionError("");
+    try {
+      const { error } = await supabase.auth.signOut({ scope: "local" });
+      if (error) throw error;
+      setUser(null);
+      return true;
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not sign out. Please try again.");
+      return false;
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+
+  return { signOut, user, authReady, snapshot, loadError, actionError, setActionError, busy, mutate, refresh };
 }

@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { ReactNode } from "react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import FighterAvatar from "./FighterAvatar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MapPin } from "lucide-react";
 import {
@@ -14,6 +14,7 @@ import Modal from "./Modal";
 const disciplineLabels: Record<Discipline, string> = {
   MMA: "MMA",
   "Muay Thai": "MT",
+  Kickboxing: "Kickboxing",
   Boxing: "Boxing",
   Wrestling: "Wrestling",
   BJJ: "BJJ",
@@ -164,9 +165,7 @@ export default function FighterProfile({ fighter, counts, following, friends, on
   return (
     <Modal title={fighter.name} onClose={onClose}>
       <div className="flex items-center gap-4">
-        <Avatar className="size-16 shrink-0 sm:size-20" aria-hidden="true">
-          <AvatarFallback className="text-xl font-extrabold text-foreground">{initials}</AvatarFallback>
-        </Avatar>
+        <FighterAvatar initials={initials} avatarUrl={fighter.avatarUrl} className="size-16 sm:size-20" fallbackClassName="text-xl font-extrabold" />
         <SocialStats {...counts} onOpen={onOpenConnections} />
       </div>
       <div className="space-y-1 text-sm text-muted-foreground">

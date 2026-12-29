@@ -1,4 +1,4 @@
-export const disciplines = ["MMA", "Muay Thai", "Boxing", "Wrestling", "BJJ"] as const;
+export const disciplines = ["MMA", "Muay Thai", "Kickboxing", "Boxing", "Wrestling", "BJJ"] as const;
 export const sessionTypes = ["Open Mat", "Sparring", "Seminar"] as const;
 
 export const bjjBelts = ["None", "White", "Blue", "Purple", "Brown", "Black"] as const;
@@ -133,6 +133,7 @@ export function removeFighterFollower(graph: FollowGraph, ownerId: string, follo
 
 export type Partner = FighterCredentials & ReturnType<typeof getConnections> & {
   competitionHistory: CompetitionEntry[];
+  avatarUrl?: string;
   mutualFriends: string[];
   mutualGyms: string[];
   mutualCoaches: string[];
@@ -261,12 +262,13 @@ export function formatDate(date: string) {
 export const trainingIntensities = ["Technical", "Hard", "Drilling"] as const;
 export const roundActivities = ["Sparring", "Drilling", "Padwork", "Rolling"] as const;
 
-export type TrainingFighter = { id: string; name: string; initials: string };
+export type TrainingFighter = { id: string; name: string; initials: string; avatarUrl?: string };
 export type TrainingComment = { id: string; author: string; text: string };
 
 export type TrainingLog = {
   id: string;
   fighter: TrainingFighter;
+  photoUrl?: string;
   timestamp: string;
   discipline: Discipline;
   gym: string;

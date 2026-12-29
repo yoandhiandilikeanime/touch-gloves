@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { ArrowUpRight, CalendarDays, Search } from "lucide-react";
 import type { Session } from "@/data/mockData";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import FighterAvatar from "./FighterAvatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Modal from "./Modal";
 
-type SearchFighter = { id: string; name: string; gym: string; discipline: string };
+type SearchFighter = { id: string; name: string; gym: string; discipline: string; avatarUrl?: string };
 
 function searchable(text: string) {
   return text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
@@ -38,7 +38,7 @@ export default function SearchDialog({ fighters, sessions, onFighter, onSession,
           <h3 className="text-xs font-semibold tracking-widest text-muted-foreground uppercase">Fighters</h3>
           {foundFighters.map((fighter) => (
             <Button key={fighter.id} variant="ghost" className="search-result" onClick={() => onFighter(fighter.id)}>
-              <Avatar className="size-8" aria-hidden="true"><AvatarFallback>{fighter.name.charAt(0)}</AvatarFallback></Avatar>
+              <FighterAvatar initials={fighter.name.charAt(0)} avatarUrl={fighter.avatarUrl} className="size-8" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{fighter.name}</span>
                 <span className="block truncate text-xs text-muted-foreground">{fighter.gym || fighter.discipline}</span>

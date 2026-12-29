@@ -9,7 +9,7 @@ import {
 import { ContactFields, contactError, hasContact, readContact } from "./Contact";
 
 import Modal from "./Modal";
-import { montrealDateTime } from "@/lib/fighterData";
+import { montrealDateTime, montrealTimeInput } from "@/lib/fighterData";
 
 const fieldClass = "mt-1.5 min-h-10 w-full rounded-lg border border-zinc-800 bg-background px-3 py-2 text-foreground shadow-none";
 
@@ -29,16 +29,22 @@ function approximateCoordinates(address: string, sessions: Session[]): Session["
   return [center[0] + Math.sin(angle) * distance, center[1] + Math.cos(angle) * distance];
 }
 
-export function PostSessionDialog({ sessions, contact, onPost, onClose }: {
+export function PostSessionDialog({ sessions, contact, initial, onPost, onClose }: {
   sessions: Session[];
   contact: ContactInfo;
-  onPost: (session: Session) => void;
+  initial?: Session;
+  onPost: (session: Session) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [error, setError] = useState("");
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const [pending, setPending] = useState(false);
+  const originalTime = montrealTimeInput(initial?.dateTime);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
+    setError("");
     const fields = new FormData(event.currentTarget);
     const text = (name: string) => String(fields.get(name) ?? "").trim();
     const title = text("title");
@@ -65,7 +71,9 @@ export function PostSessionDialog({ sessions, contact, onPost, onClose }: {
 
     let dateTime: string;
     try {
-      dateTime = montrealDateTime(text("date"), text("time"));
+      dateTime = initial?.dateTime && initial.date === text("date") && originalTime === text("time")
+        ? initial.dateTime
+        : montrealDateTime(text("date"), text("time"));
     } catch {
       setError("Choose a valid Montréal date and time.");
       return;
@@ -75,61 +83,67 @@ export function PostSessionDialog({ sessions, contact, onPost, onClose }: {
       hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC",
     }).format(new Date(`2000-01-01T${text("time")}:00Z`)).toUpperCase();
 
-    onPost({
-      id: crypto.randomUUID(),
-      title,
-      type: sessionTypes[Number(fields.get("type"))],
-      discipline: disciplines[Number(fields.get("discipline"))],
-      gym,
-      address,
-      coordinates: lat && lng ? [Number(lat), Number(lng)] : approximateCoordinates(address, sessions),
-      approximateLocation: !lat,
-      date: text("date"),
-      dateTime,
-      time,
-      fee: Number(fields.get("fee")),
-      notes: text("notes"),
-      contact: hostContact,
-    });
+    setPending(true);
+    try {
+      await onPost({
+        id: initial?.id ?? crypto.randomUUID(),
+        hostId: initial?.hostId,
+        title,
+        type: sessionTypes[Number(fields.get("type"))],
+        discipline: disciplines[Number(fields.get("discipline"))],
+        gym,
+        address,
+        coordinates: lat && lng ? [Number(lat), Number(lng)] : initial?.approximateLocation && initial.address === address ? initial.coordinates : approximateCoordinates(address, sessions),
+        approximateLocation: !lat,
+        date: text("date"),
+        dateTime,
+        time,
+        fee: Number(fields.get("fee")),
+        notes: text("notes"),
+        contact: hostContact,
+      });
+    } finally {
+      setPending(false);
+    }
   }
 
   return (
-    <Modal title="Post Session" onClose={onClose}>
+    <Modal title={initial ? "Edit Session" : "Post Session"} onClose={() => { if (!pending) onClose(); }}>
       <form className="grid gap-3 text-sm" onSubmit={submit}>
-        <Label className="block leading-normal">Title<Input className={fieldClass} name="title" required maxLength={90} /></Label>
+        <Label className="block leading-normal">Title<Input className={fieldClass} name="title" defaultValue={initial?.title} required maxLength={90} /></Label>
         <div className="grid grid-cols-2 gap-2">
           <Label className="block leading-normal">
             Session type
-            <select className={fieldClass} name="type">
+            <select className={fieldClass} name="type" defaultValue={initial ? sessionTypes.indexOf(initial.type) : 0}>
               {sessionTypes.map((type, index) => <option key={type} value={index}>{type === "Sparring" ? "Sparring Meetup" : type}</option>)}
             </select>
           </Label>
           <Label className="block leading-normal">
             Discipline
-            <select className={fieldClass} name="discipline">
+            <select className={fieldClass} name="discipline" defaultValue={initial ? disciplines.indexOf(initial.discipline) : 0}>
               {disciplines.map((discipline, index) => <option key={discipline} value={index}>{discipline}</option>)}
             </select>
           </Label>
         </div>
-        <Label className="block leading-normal">Gym name<Input className={fieldClass} name="gym" required maxLength={90} /></Label>
-        <Label className="block leading-normal">Address<Input className={fieldClass} name="address" required maxLength={160} /></Label>
+        <Label className="block leading-normal">Gym name<Input className={fieldClass} name="gym" defaultValue={initial?.gym} required maxLength={90} /></Label>
+        <Label className="block leading-normal">Address<Input className={fieldClass} name="address" defaultValue={initial?.address} required maxLength={160} /></Label>
         <fieldset>
           <legend className="font-semibold">Map coordinates (optional)</legend>
           <p className="text-[var(--muted)]">Leave both blank for an approximate pin.</p>
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <Label className="block leading-normal">Latitude<Input className={fieldClass} name="latitude" type="number" min="-90" max="90" step="any" /></Label>
-            <Label className="block leading-normal">Longitude<Input className={fieldClass} name="longitude" type="number" min="-180" max="180" step="any" /></Label>
+            <Label className="block leading-normal">Latitude<Input className={fieldClass} name="latitude" defaultValue={initial?.approximateLocation ? undefined : initial?.coordinates[0]} type="number" min="-90" max="90" step="any" /></Label>
+            <Label className="block leading-normal">Longitude<Input className={fieldClass} name="longitude" defaultValue={initial?.approximateLocation ? undefined : initial?.coordinates[1]} type="number" min="-180" max="180" step="any" /></Label>
           </div>
         </fieldset>
         <div className="grid grid-cols-2 gap-2">
-          <Label className="block min-w-0 leading-normal">Date<Input className={fieldClass} name="date" type="date" required /></Label>
-          <Label className="block min-w-0 leading-normal">Time (Montréal)<Input className={fieldClass} name="time" type="time" required /></Label>
+          <Label className="block min-w-0 leading-normal">Date<Input className={fieldClass} name="date" defaultValue={initial?.date} type="date" required /></Label>
+          <Label className="block min-w-0 leading-normal">Time (Montréal)<Input className={fieldClass} name="time" defaultValue={originalTime} type="time" required /></Label>
         </div>
-        <Label className="block leading-normal">Drop-in fee (CAD)<Input className={fieldClass} name="fee" type="number" min="0" step="0.01" defaultValue="0" required /></Label>
-        <Label className="block leading-normal">Notes<textarea className={fieldClass} name="notes" rows={2} maxLength={400} placeholder="Gear required, pace, or arrival instructions" /></Label>
+        <Label className="block leading-normal">Drop-in fee (CAD)<Input className={fieldClass} name="fee" type="number" min="0" step="0.01" defaultValue={initial?.fee ?? 0} required /></Label>
+        <Label className="block leading-normal">Notes<textarea className={fieldClass} name="notes" defaultValue={initial?.notes} rows={2} maxLength={400} placeholder="Gear required, pace, or arrival instructions" /></Label>
         <ContactFields contact={contact} />
         {error && <p role="alert">{error}</p>}
-        <Button className="action" type="submit">Publish session</Button>
+        <Button className="action" type="submit" disabled={pending}>{pending ? "Saving…" : initial ? "Save changes" : "Publish session"}</Button>
       </form>
     </Modal>
   );

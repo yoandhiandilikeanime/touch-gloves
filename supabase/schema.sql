@@ -25,7 +25,7 @@ create table if not exists public.competition_history (
   event_name text not null check (char_length(btrim(event_name)) between 1 and 120),
   location text not null check (char_length(btrim(location)) between 1 and 120),
   date date not null,
-  discipline text not null check (discipline in ('MMA', 'Muay Thai', 'Boxing', 'Wrestling', 'BJJ')),
+  discipline text not null,
   level text not null check (level in ('Amateur', 'Pro', 'Tournament')),
   result text not null check (result in ('Win', 'Loss', 'Draw', 'Gold', 'Silver', 'Bronze')),
   method text check (char_length(method) <= 120)
@@ -36,7 +36,7 @@ create table if not exists public.sessions (
   host_id uuid not null references public.profiles(id) on delete cascade,
   title text not null check (char_length(btrim(title)) between 1 and 90),
   session_type text not null check (session_type in ('Open Mat', 'Sparring', 'Seminar')),
-  discipline text not null check (discipline in ('MMA', 'Muay Thai', 'Boxing', 'Wrestling', 'BJJ')),
+  discipline text not null,
   gym_name text not null check (char_length(btrim(gym_name)) between 1 and 90),
   address text not null check (char_length(btrim(address)) between 1 and 160),
   lat double precision not null check (lat between -90 and 90),
@@ -73,7 +73,7 @@ create table if not exists public.follows (
 create table if not exists public.training_logs (
   id uuid primary key default gen_random_uuid(),
   author_id uuid not null references public.profiles(id) on delete cascade,
-  discipline text not null check (discipline in ('MMA', 'Muay Thai', 'Boxing', 'Wrestling', 'BJJ')),
+  discipline text not null,
   gym_name text not null check (char_length(btrim(gym_name)) between 1 and 90),
   location text not null default 'Montréal' check (char_length(btrim(location)) between 1 and 80),
   duration_min integer not null check (duration_min > 0),
@@ -178,5 +178,66 @@ $$;
 
 revoke all on function public.remove_my_follower(uuid) from public, anon, authenticated;
 grant execute on function public.remove_my_follower(uuid) to authenticated;
+
+-- Image uploads (run this section for projects with the earlier schema).
+alter table public.profiles add column if not exists avatar_url text;
+alter table public.training_logs add column if not exists photo_url text;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values
+  ('avatars', 'avatars', true, 5242880, array['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']),
+  ('training-photos', 'training-photos', true, 5242880, array['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'])
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists touch_gloves_images_read on storage.objects;
+create policy touch_gloves_images_read on storage.objects for select to anon, authenticated
+using (bucket_id in ('avatars', 'training-photos'));
+
+drop policy if exists touch_gloves_images_insert on storage.objects;
+create policy touch_gloves_images_insert on storage.objects for insert to authenticated
+with check (
+  bucket_id in ('avatars', 'training-photos')
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+);
+
+drop policy if exists touch_gloves_images_update on storage.objects;
+create policy touch_gloves_images_update on storage.objects for update to authenticated
+using (
+  bucket_id in ('avatars', 'training-photos')
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+)
+with check (
+  bucket_id in ('avatars', 'training-photos')
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+);
+
+drop policy if exists touch_gloves_images_delete on storage.objects;
+create policy touch_gloves_images_delete on storage.objects for delete to authenticated
+using (
+  bucket_id in ('avatars', 'training-photos')
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+);
+-- End image uploads.
+
+-- Discipline constraints (run this section to add Kickboxing to an existing database).
+alter table public.competition_history
+  drop constraint if exists competition_history_discipline_check,
+  add constraint competition_history_discipline_check
+    check (discipline in ('MMA', 'Muay Thai', 'Kickboxing', 'Boxing', 'Wrestling', 'BJJ'));
+
+alter table public.sessions
+  drop constraint if exists sessions_discipline_check,
+  add constraint sessions_discipline_check
+    check (discipline in ('MMA', 'Muay Thai', 'Kickboxing', 'Boxing', 'Wrestling', 'BJJ'));
+
+alter table public.training_logs
+  drop constraint if exists training_logs_discipline_check,
+  add constraint training_logs_discipline_check
+    check (discipline in ('MMA', 'Muay Thai', 'Kickboxing', 'Boxing', 'Wrestling', 'BJJ'));
+
+-- End discipline constraints.
 
 commit;

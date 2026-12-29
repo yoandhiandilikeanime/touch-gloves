@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import FighterAvatar from "./FighterAvatar";
 import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Search } from "lucide-react";
@@ -86,7 +86,7 @@ export default function ConnectionsModal({ ownerId, initialTab, graph, viewerId,
                 return (
                   <li className="flex items-center gap-2 py-3" key={id}>
                     <Button variant="ghost" className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal p-1 text-left" onClick={() => onOpenFighter(id)}>
-                      <Avatar className="h-9 w-9 shrink-0" aria-hidden="true"><AvatarFallback className="text-xs font-bold text-foreground">{initials}</AvatarFallback></Avatar>
+                      <FighterAvatar initials={initials} avatarUrl={fighter.avatarUrl} className="size-9" fallbackClassName="text-xs" />
                       <span className="min-w-0">
                         <span className="block wrap-break-word text-sm font-semibold">{name}</span>
                         <span className="block wrap-break-word text-xs text-[var(--muted)]">{info.gym}</span>

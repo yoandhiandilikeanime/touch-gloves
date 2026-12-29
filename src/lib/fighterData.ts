@@ -5,6 +5,7 @@ import {
   type Partner, type Session, type SessionReview, type TrainingFighter, type TrainingLog,
 } from "@/data/mockData";
 import { supabase } from "./supabase";
+import { publicImageUrl } from "./storageImages";
 
 export type ProfileIdentity = {
   name: string;
@@ -15,6 +16,7 @@ export type ProfileIdentity = {
 };
 
 type ProfileRow = {
+  avatar_url?: string | null;
   id: string;
   name: string;
   home_gym: string;
@@ -65,6 +67,7 @@ type ReviewRow = {
 };
 
 type LogRow = {
+  photo_url?: string | null;
   id: string;
   author_id: string;
   discipline: Discipline;
@@ -125,6 +128,10 @@ const timeParts = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Toronto", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 
+export function montrealTimeInput(dateTime?: string) {
+  return dateTime ? timeParts.format(new Date(dateTime)) : "";
+}
+
 export function montrealDateTime(date: string, time: string) {
   const wallClock = Date.parse(`${date}T${time}:00Z`);
   for (const offset of [4, 5]) {
@@ -184,6 +191,7 @@ export async function readFighterData(viewerId: string | null) {
       ...getConnections(graph, row.id),
       id: row.id,
       name: row.name || "Fighter",
+      avatarUrl: publicImageUrl(row.avatar_url, "avatars"),
       discipline: stats.recordsByDiscipline[0]?.discipline ?? "MMA" as const,
       disciplines: stats.recordsByDiscipline.map(({ discipline }) => discipline),
       experience: stats.experienceYears ? `${stats.experienceYears} yrs experience` : "",
@@ -200,15 +208,15 @@ export async function readFighterData(viewerId: string | null) {
       })),
     };
   });
-  const people = new Map(fighters.map(({ id, name }) => [id, {
-    id, name, initials: name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase(),
+  const people = new Map(fighters.map(({ id, name, avatarUrl }) => [id, {
+    id, name, avatarUrl, initials: name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase(),
   } satisfies TrainingFighter]));
   const sessions: Session[] = sessionRows.sort((a, b) => a.date_time.localeCompare(b.date_time)).map((row) => {
     const instant = new Date(row.date_time);
     return {
       id: row.id, hostId: row.host_id, title: row.title, type: row.session_type, discipline: row.discipline,
       gym: row.gym_name, address: row.address, coordinates: [row.lat, row.lng], approximateLocation: row.approximate_location,
-      date: dateParts.format(instant), time: clock.format(instant).toUpperCase(), fee: row.drop_in_fee, notes: row.notes,
+      date: dateParts.format(instant), dateTime: row.date_time, time: clock.format(instant).toUpperCase(), fee: row.drop_in_fee, notes: row.notes,
       contact: contact(row.contact_info),
     };
   });
@@ -221,6 +229,7 @@ export async function readFighterData(viewerId: string | null) {
     const respect = kudos.filter(({ log_id }) => log_id === row.id);
     return {
       id: row.id, fighter: people.get(row.author_id) ?? { id: row.author_id, name: "Fighter", initials: "F" },
+      photoUrl: publicImageUrl(row.photo_url, "training-photos"),
       timestamp: row.created_at, discipline: row.discipline, gym: row.gym_name, location: row.location,
       durationMinutes: row.duration_min, rounds: row.rounds, roundActivity: row.round_activity, intensity: row.intensity,
       caption: row.caption, taggedPartners: row.tagged_partners.flatMap((id) => people.get(id) ?? []),

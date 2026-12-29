@@ -5,17 +5,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import FighterAvatar from "@/components/FighterAvatar";
+import ImagePicker from "@/components/ImagePicker";
 import dynamic from "next/dynamic";
-import { useMemo, useState, type FormEvent } from "react";
-import { BadgeCheck, Bookmark, CalendarDays, ChevronRight, List, Map, MapPin, Plus, Search, X } from "lucide-react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
+import { BadgeCheck, Bookmark, CalendarDays, ChevronRight, LoaderCircle, List, Map, MapPin, Plus, Search, X } from "lucide-react";
 import BottomNav, { type Tab } from "@/components/BottomNav";
 import TrainingFeed, { LogSession } from "@/components/TrainingFeed";
 import SearchDialog from "@/components/SearchDialog";
-import AuthDialog from "@/components/AuthDialog";
+import AuthDialog, { type AuthTab } from "@/components/AuthDialog";
 import CompetitionEditor from "@/components/CompetitionEditor";
-import { MutationErrorContext } from "@/components/Modal";
-import { supabase, supabaseConfigured } from "@/lib/supabase";
+import Modal, { MutationErrorContext } from "@/components/Modal";
+import { supabaseConfigured } from "@/lib/supabase";
 import { useFighterData } from "@/lib/useFighterData";
 import type { ProfileIdentity } from "@/lib/fighterData";
 import * as writes from "@/lib/fighterWrites";
@@ -26,7 +27,7 @@ import { PostSessionDialog, ReviewDialog } from "@/components/SessionDialogs";
 import {
   bjjBelts, coaches, disciplines, formatDate, partners, profile, reviews as mockReviews, sessions as mockSessions, sessionTypes, stripeCounts, currentFighterId, currentTrainingFighter, trainingLogs, trainingPartners,
   getConnections, mockFollows, removeFighterFollower, toggleFighterFollow,
-  type CompetitionEntry, type ContactInfo, type Discipline, type FighterCredentials, type FightRecord, type Partner, type Session, type SessionReview, type TrainingLog,
+  type CompetitionEntry, type ContactInfo, type Discipline, type FighterCredentials, type FightRecord, type Partner, type Session, type SessionReview, type TrainingFighter, type TrainingLog,
 } from "@/data/mockData";
 
 const MapView = dynamic(() => import("@/components/MapView"), {
@@ -65,12 +66,14 @@ function ReviewSummary({ review }: { review: SessionReview }) {
   );
 }
 
-function SessionCard({ session, saved, reviews, onSave, onReview }: {
+function SessionCard({ session, saved, reviews, onSave, onReview, onEdit, onDelete }: {
   session: Session;
   saved: boolean;
   reviews: SessionReview[];
   onSave: () => void;
   onReview: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
 }) {
   return (
     <Card role="article" className="card">
@@ -95,6 +98,8 @@ function SessionCard({ session, saved, reviews, onSave, onReview }: {
       <div className="my-3 flex flex-wrap items-start gap-2">
         <ContactDisclosure contact={session.contact} />
         <Button variant="outline" className="contact-link" onClick={onReview}>Leave Review</Button>
+        {onEdit && <Button variant="outline" onClick={onEdit}>Edit session</Button>}
+        {onDelete && <Button variant="ghost" onClick={onDelete}>Delete session</Button>}
       </div>
       {reviews.length > 0 && (
         <section aria-label="Session reviews">
@@ -130,18 +135,25 @@ function RecordFields({ discipline, label, record }: {
   );
 }
 
-function ProfileEditor({ identity, credentials, contact, onSave, onCancel }: {
+function ProfileEditor({ identity, credentials, contact, avatar, onSave, onCancel, onDeleteAvatar }: {
   identity: ProfileIdentity;
   credentials: FighterCredentials;
   contact: ContactInfo;
-  onSave: (identity: ProfileIdentity, credentials: FighterCredentials, contact: ContactInfo) => Promise<boolean>;
+  avatar?: TrainingFighter;
+  onDeleteAvatar: () => void;
+  onSave: (identity: ProfileIdentity, credentials: FighterCredentials, contact: ContactInfo, image: File | null) => Promise<boolean>;
   onCancel: () => void;
 }) {
   const [belt, setBelt] = useState(credentials.bjjBelt);
   const [error, setError] = useState("");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
+    setError("");
     const fields = new FormData(event.currentTarget);
     const nextContact = readContact(fields);
     const invalidContact = contactError(nextContact);
@@ -168,25 +180,38 @@ function ProfileEditor({ identity, credentials, contact, onSave, onCancel }: {
       return;
     }
     const stance = fields.get("stance");
-    await onSave({
-      name,
-      gym: String(fields.get("gym")).trim(),
-      weight: Number(fields.get("weight")) || null,
-      height: Number(fields.get("height")) || null,
-      stance: stance === "Orthodox" || stance === "Southpaw" ? stance : null,
-    }, {
-      experienceYears: Number(fields.get("years")),
-      bjjBelt: belt,
-      bjjStripes: stripeCounts[Number(fields.get("stripes"))],
-      recordsByDiscipline,
-    }, nextContact);
+    submitting.current = true;
+    setSaving(true);
+    try {
+      await onSave({
+        name,
+        gym: String(fields.get("gym")).trim(),
+        weight: Number(fields.get("weight")) || null,
+        height: Number(fields.get("height")) || null,
+        stance: stance === "Orthodox" || stance === "Southpaw" ? stance : null,
+      }, {
+        experienceYears: Number(fields.get("years")),
+        bjjBelt: belt,
+        bjjStripes: stripeCounts[Number(fields.get("stripes"))],
+        recordsByDiscipline,
+      }, nextContact, photo);
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
   }
 
   return (
-    <form id="profile-editor" className="mt-3 rounded-lg border border-[var(--line)] p-3 text-sm" onSubmit={save} onInvalid={(event) => {
+    <form id="profile-editor" className="mt-3 rounded-lg border border-[var(--line)] p-3 text-sm" aria-busy={saving} onSubmit={save} onInvalid={(event) => {
       const group = (event.target as HTMLElement).closest("details");
       if (group) group.open = true;
     }}>
+      {avatar && (
+        <div className="mb-4">
+          <ImagePicker label="Profile picture" avatar={avatar} file={photo} onChange={setPhoto} disabled={saving} />
+          {avatar.avatarUrl && !photo && <Button type="button" variant="ghost" className="mt-2" disabled={saving} onClick={onDeleteAvatar}>Delete profile picture</Button>}
+        </div>
+      )}
       <div className="mb-3 grid gap-2">
         <Label className="block leading-normal">Name<Input className={fieldClass} name="name" defaultValue={identity.name} maxLength={90} required /></Label>
         <Label className="block leading-normal">Home gym<Input className={fieldClass} name="gym" defaultValue={identity.gym} maxLength={90} /></Label>
@@ -236,8 +261,11 @@ function ProfileEditor({ identity, credentials, contact, onSave, onCancel }: {
       <div className="mt-4"><ContactFields contact={contact} /></div>
       {error && <p role="alert">{error}</p>}
       <div className="grid grid-cols-2 gap-2">
-        <Button className="action" type="submit">Save changes</Button>
-        <Button variant="outline" className="action" type="button" onClick={onCancel}>Cancel</Button>
+        <Button className="action" type="submit" disabled={saving}>
+          {saving && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+          {saving ? photo ? "Uploading photo…" : "Saving…" : "Save changes"}
+        </Button>
+        <Button variant="outline" className="action" type="button" disabled={saving} onClick={onCancel}>Cancel</Button>
       </div>
     </form>
   );
@@ -254,9 +282,10 @@ function fighterBio(fighter: ProfileIdentity, experience: string) {
 export default function Home() {
   const data = useFighterData();
   const { snapshot, user, mutate, setActionError } = data;
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authTab, setAuthTab] = useState<AuthTab | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [logging, setLogging] = useState(false);
+  const [editingLog, setEditingLog] = useState<TrainingLog | null>(null);
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("Feed");
   const [discipline, setDiscipline] = useState("All");
@@ -277,6 +306,10 @@ export default function Home() {
   const [demoReviews, setDemoReviews] = useState(mockReviews);
   const [demoLogs, setDemoLogs] = useState(trainingLogs);
   const [posting, setPosting] = useState(false);
+  const [editingSession, setEditingSession] = useState<Session | null>(null);
+  const [deletion, setDeletion] = useState<{ title: string; detail: string; execute: () => Promise<boolean> } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
   const [reviewSession, setReviewSession] = useState<Session | null>(null);
   const viewerId = user?.id ?? (supabaseConfigured ? "" : currentFighterId);
   const liveOwn = snapshot?.fighters.find(({ id }) => id === viewerId);
@@ -284,7 +317,7 @@ export default function Home() {
   const credentials = supabaseConfigured ? liveOwn ?? emptyCredentials : demoCredentials;
   const contact = supabaseConfigured ? liveOwn?.contact ?? {} : demoContact;
   const history = supabaseConfigured ? liveOwn?.competitionHistory ?? [] : demoHistory;
-  const author = supabaseConfigured ? snapshot?.people.find(({ id }) => id === viewerId) ?? { id: viewerId, name: "Fighter", initials: "F" }
+  const author: TrainingFighter = supabaseConfigured ? snapshot?.people.find(({ id }) => id === viewerId) ?? { id: viewerId, name: "Fighter", initials: "F" }
     : { ...currentTrainingFighter, name: demoIdentity.name, initials: demoIdentity.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() };
   const demoRoster = [{ ...demoDirectory[0], name: demoIdentity.name, gym: demoIdentity.gym, discipline: demoCredentials.recordsByDiscipline[0]?.discipline ?? "MMA" as const }, ...partners];
   const liveDirectory = snapshot?.fighters ?? [];
@@ -307,7 +340,7 @@ export default function Home() {
     if (!supabaseConfigured) return true;
     if (!data.authReady) return false;
     if (!user) {
-      setAuthOpen(true);
+      openAuth("sign-in");
       return false;
     }
     return true;
@@ -354,13 +387,75 @@ export default function Home() {
   }
 
   async function postSession(session: Session) {
-    if (!canWrite()) return;
-    if (user && !await mutate(() => writes.createSession(user.id, session))) return;
-    if (!supabaseConfigured) setDemoSessions((current) => [...current, session]);
+    if (!canWrite()) return false;
+    if (user && !await mutate(() => writes.createSession(user.id, session))) return false;
+    if (!supabaseConfigured) setDemoSessions((current) => [...current, { ...session, hostId: viewerId }]);
     setDiscipline("All");
     setType("All");
     setFocusedSessionId(null);
     setPosting(false);
+    return true;
+  }
+
+  async function editSession(session: Session) {
+    if (!canWrite() || !viewerId || session.hostId !== viewerId) return false;
+    if (user && !await mutate(() => writes.updateSession(user.id, session))) return false;
+    if (!supabaseConfigured) setDemoSessions((current) => current.map((item) => item.id === session.id ? session : item));
+    setEditingSession(null);
+    return true;
+  }
+
+  function confirmSessionDeletion(session: Session) {
+    if (!viewerId || session.hostId !== viewerId) return;
+    setActionError("");
+    setDeletion({
+      title: "Delete session?",
+      detail: `${session.title ?? session.gym} and its reviews will be removed.`,
+      execute: async () => {
+        if (user && !await mutate(() => writes.deleteSession(user.id, session.id))) return false;
+        if (!supabaseConfigured) {
+          setDemoSessions((current) => current.filter(({ id }) => id !== session.id));
+          setDemoReviews((current) => current.filter(({ sessionId }) => sessionId !== session.id));
+        }
+        setSaved((current) => current.filter((id) => id !== session.id));
+        setFocusedSessionId((current) => current === session.id ? null : current);
+        return true;
+      },
+    });
+  }
+
+  function confirmAvatarDeletion() {
+    const url = author.avatarUrl;
+    if (!user || !url) return;
+    setActionError("");
+    setDeletion({
+      title: "Delete profile picture?",
+      detail: "Your profile will show your initials.",
+      execute: () => mutate(() => writes.deleteAvatar(user.id, url)),
+    });
+  }
+
+  function confirmPhotoDeletion(log: TrainingLog) {
+    const url = log.photoUrl;
+    if (!user || user.id !== log.fighter.id || !url) return;
+    setActionError("");
+    setDeletion({
+      title: "Delete training photo?",
+      detail: "Your training log, kudos, and comments will stay visible.",
+      execute: () => mutate(() => writes.deleteTrainingPhoto(user.id, log.id, url)),
+    });
+  }
+
+  async function confirmDeletion() {
+    if (!deletion || deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    try {
+      if (await deletion.execute()) setDeletion(null);
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
   }
 
   function openReview(session: Session) {
@@ -374,9 +469,9 @@ export default function Home() {
     setReviewSession(null);
   }
 
-  async function saveProfile(nextIdentity: ProfileIdentity, nextCredentials: FighterCredentials, nextContact: ContactInfo) {
+  async function saveProfile(nextIdentity: ProfileIdentity, nextCredentials: FighterCredentials, nextContact: ContactInfo, image: File | null) {
     if (!canWrite()) return false;
-    if (user && !await mutate(() => writes.saveProfile(user.id, nextIdentity, nextCredentials, nextContact))) return false;
+    if (user && !await mutate(() => writes.saveProfile(user.id, nextIdentity, nextCredentials, nextContact, image))) return false;
     if (!supabaseConfigured) {
       setDemoIdentity(nextIdentity);
       setDemoCredentials(nextCredentials);
@@ -400,11 +495,45 @@ export default function Home() {
     return true;
   }
 
-  async function postLog(log: TrainingLog) {
+  async function postLog(log: TrainingLog, image: File | null) {
     if (!canWrite()) return false;
-    if (user) return mutate(() => writes.createTrainingLog(user.id, log));
+    if (user) return mutate(() => writes.createTrainingLog(user.id, log, image));
     setDemoLogs((current) => [log, ...current]);
     return true;
+  }
+
+  function canManageLog(log: TrainingLog) {
+    return Boolean(viewerId && log.fighter.id === viewerId &&
+      (user || (!supabaseConfigured && !trainingLogs.some(({ id }) => id === log.id))));
+  }
+
+  function openLogEditor(log: TrainingLog) {
+    if (!canManageLog(log)) return;
+    setActionError("");
+    setEditingLog(log);
+  }
+
+  async function editLog(log: TrainingLog, image: File | null) {
+    if (!canManageLog(log) || !canWrite()) return false;
+    if (user) return mutate(() => writes.updateTrainingLog(user.id, log, image));
+    setDemoLogs((current) => current.map((item) => item.id === log.id
+      ? { ...log, kudos: item.kudos, respected: item.respected, comments: item.comments }
+      : item));
+    return true;
+  }
+
+  function confirmLogDeletion(log: TrainingLog) {
+    if (!canManageLog(log)) return;
+    setActionError("");
+    setDeletion({
+      title: "Delete training log?",
+      detail: "This permanently removes the log, its photo, kudos, and comments.",
+      execute: async () => {
+        if (user) return mutate(() => writes.deleteTrainingLog(user.id, log));
+        setDemoLogs((current) => current.filter(({ id }) => id !== log.id));
+        return true;
+      },
+    });
   }
 
   function respectLog(log: TrainingLog) {
@@ -426,19 +555,20 @@ export default function Home() {
     return true;
   }
 
+  function openAuth(mode: AuthTab) {
+    setActionError("");
+    setAuthTab(mode);
+  }
+
   async function signOut() {
-    if (!supabase || data.busy) return;
-    const { error } = await supabase.auth.signOut({ scope: "local" });
-    if (error) setActionError(error.message);
-    else {
-      setEditing(false);
-      setConnections(null);
-      setSelectedFighter(null);
-      setSaved([]);
-      setRequested([]);
-      setGoing([]);
-      setActionError("");
-    }
+    if (!await data.signOut()) return;
+    setAuthTab(null);
+    setEditing(false);
+    setConnections(null);
+    setSelectedFighter(null);
+    setSaved([]);
+    setRequested([]);
+    setGoing([]);
   }
 
   const results = useMemo(() => sessions.filter((session) =>
@@ -455,6 +585,8 @@ export default function Home() {
         reviews={reviews.filter((review) => review.sessionId === session.id)}
         onSave={() => setSaved((ids) => toggleId(ids, session.id))}
         onReview={() => openReview(session)}
+        onEdit={viewerId && session.hostId === viewerId ? () => { setActionError(""); setEditingSession(session); } : undefined}
+        onDelete={viewerId && session.hostId === viewerId ? () => confirmSessionDeletion(session) : undefined}
       />
     ))}</div>;
   }
@@ -469,7 +601,7 @@ export default function Home() {
   }
 
   function renderPosts(items: TrainingLog[]) {
-    return <TrainingFeed logs={items} onRespect={respectLog} onComment={commentOnLog} onOpenFighter={openFighter} />;
+    return <TrainingFeed logs={items} onRespect={respectLog} onComment={commentOnLog} onOpenFighter={openFighter} canComment={canWrite} canManage={canManageLog} onEdit={openLogEditor} onDelete={confirmLogDeletion} onDeletePhoto={confirmPhotoDeletion} />;
   }
 
   function renderReviews(items: SessionReview[]) {
@@ -502,6 +634,9 @@ export default function Home() {
             }}>
               <Plus aria-hidden="true" />
             </Button>
+            {supabaseConfigured && data.authReady && !user && (
+              <Button variant="outline" className="ml-1 rounded-full" onClick={() => openAuth("sign-in")}>Sign In</Button>
+            )}
           </div>
         </div>
       </header>
@@ -557,9 +692,7 @@ export default function Home() {
                 return (
                   <article className="stream-row" key={partner.id}>
                     <div className="flex items-start gap-3">
-                      <Avatar className="size-11 shrink-0" aria-hidden="true">
-                        <AvatarFallback className="font-bold text-foreground">{initials}</AvatarFallback>
-                      </Avatar>
+                      <FighterAvatar initials={initials} avatarUrl={partner.avatarUrl} className="size-11" />
                       <div className="min-w-0 flex-1">
                         <h2>
                           <Button variant="ghost" className="h-auto justify-start gap-1 whitespace-normal p-0 text-left text-base font-bold hover:bg-transparent hover:underline" aria-haspopup="dialog" onClick={() => openFighter(partner.id)}>
@@ -610,17 +743,19 @@ export default function Home() {
         )}
 
         {tab === "Profile" && supabaseConfigured && !user && (
-          <section>
-            <h1 className="page-heading">Profile</h1>
-            <Button className="primary-cta" disabled={!data.authReady} onClick={() => setAuthOpen(true)}>Sign in to your profile</Button>
+          <section className="max-w-sm pb-6">
+            <h1 className="page-heading">Your fighter profile</h1>
+            <p className="mb-5 text-sm text-muted-foreground">Sign in or create an account to log training, connect with fighters, and manage your profile.</p>
+            <div className="grid grid-cols-2 gap-2">
+              <Button className="primary-cta" disabled={!data.authReady} onClick={() => openAuth("sign-in")}>Sign In</Button>
+              <Button variant="outline" className="h-11 rounded-xl" disabled={!data.authReady} onClick={() => openAuth("create-account")}>Create Account</Button>
+            </div>
           </section>
         )}
         {tab === "Profile" && (!supabaseConfigured || user) && (
           <section className="athletic-profile" aria-label="Athletic fighter profile">
             <div className="profile-overview">
-              <Avatar className="size-20 shrink-0 sm:size-24" aria-hidden="true">
-                <AvatarFallback className="text-2xl font-extrabold text-foreground">{author.initials}</AvatarFallback>
-              </Avatar>
+              <FighterAvatar initials={author.initials} avatarUrl={author.avatarUrl} className="size-20 sm:size-24" fallbackClassName="text-2xl font-extrabold" />
               <SocialStats {...ownConnections} onOpen={(initialTab) => setConnections({ ownerId: viewerId, initialTab })} />
             </div>
             <div className="profile-bio">
@@ -628,17 +763,17 @@ export default function Home() {
               <p>{fighterBio(identity, supabaseConfigured ? liveOwn?.experience ?? "" : profile.experience)}</p>
               {identity.gym && <p className="detail"><MapPin size={14} aria-hidden="true" />{identity.gym}</p>}
             </div>
-            <Button className="primary-cta w-full" aria-expanded={editing} aria-controls={editing ? "profile-editor" : undefined} onClick={() => setEditing(!editing)}>
+            <Button className="primary-cta w-full" disabled={data.busy} aria-expanded={editing} aria-controls={editing ? "profile-editor" : undefined} onClick={() => setEditing(!editing)}>
               Edit Profile
             </Button>
             <Credentials {...credentials} scrollable />
             {editing && (
-              <ProfileEditor identity={identity} credentials={credentials} contact={contact} onSave={saveProfile} onCancel={() => setEditing(false)} />
+              <ProfileEditor identity={identity} credentials={credentials} contact={contact} avatar={user ? author : undefined} onDeleteAvatar={confirmAvatarDeletion} onSave={saveProfile} onCancel={() => setEditing(false)} />
             )}
             {(hasContact(contact) || user) && (
               <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                 {hasContact(contact) ? <ContactDisclosure contact={contact} /> : <span />}
-                {user && <Button variant="ghost" disabled={data.busy} onClick={signOut}>Log out</Button>}
+                {user && <Button variant="ghost" disabled={data.busy} onClick={() => void signOut()}>Sign Out</Button>}
               </div>
             )}
             <ProfileSections
@@ -702,8 +837,28 @@ export default function Home() {
           openFighter(id);
         }} />
       )}
-      {logging && <LogSession author={author} homeGym={identity.gym} partners={supabaseConfigured ? people.filter(({ id }) => id !== viewerId) : trainingPartners} onPost={postLog} onClose={() => setLogging(false)} />}
+      {logging && <LogSession author={author} homeGym={identity.gym} canUpload={Boolean(user)} partners={supabaseConfigured ? people.filter(({ id }) => id !== viewerId) : trainingPartners} onPost={postLog} onClose={() => setLogging(false)} />}
+      {editingLog && <LogSession
+        key={editingLog.id}
+        initial={editingLog}
+        author={author}
+        homeGym={identity.gym}
+        canUpload={Boolean(user)}
+        partners={supabaseConfigured ? people.filter(({ id }) => id !== viewerId) : trainingPartners}
+        onPost={editLog}
+        onClose={() => setEditingLog(null)}
+      />}
       {posting && <PostSessionDialog sessions={sessions} contact={contact} onPost={postSession} onClose={() => setPosting(false)} />}
+      {editingSession && <PostSessionDialog key={editingSession.id} sessions={sessions} contact={editingSession.contact ?? {}} initial={editingSession} onPost={editSession} onClose={() => setEditingSession(null)} />}
+      {deletion && (
+        <Modal title={deletion.title} onClose={() => { if (!deletingRef.current) setDeletion(null); }}>
+          <p className="text-sm text-muted-foreground">{deletion.detail}</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={deleting} onClick={() => setDeletion(null)}>Cancel</Button>
+            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Deleting…" : "Delete"}</Button>
+          </div>
+        </Modal>
+      )}
       {reviewSession && (
         <ReviewDialog
           session={reviewSession}
@@ -712,7 +867,7 @@ export default function Home() {
           onClose={() => setReviewSession(null)}
         />
       )}
-      {authOpen && <AuthDialog onClose={() => setAuthOpen(false)} />}
+      {authTab && !user && <AuthDialog key={authTab} initialTab={authTab} onClose={() => setAuthTab(null)} />}
       <BottomNav active={tab} onChange={changeTab} />
     </MutationErrorContext.Provider>
   );
